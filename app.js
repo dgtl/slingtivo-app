@@ -41,8 +41,10 @@
       });
       const j = await r.json();
       if (!j.ok) toast('Remote error', 1500);
-      // After a channel change, restart the stream so FFmpeg flushes old segments
+      // After a channel change, stop audio and restart the stream so FFmpeg flushes old segments
       if (isChChange && j.ok) {
+        // Kill background audio immediately to prevent repeat/overlap
+        if (audioMode) stopAudio();
         setTimeout(() => {
           fetch('/api/restart-stream', { method: 'POST' }).catch(() => {});
           // Jump to live edge once new segments arrive
@@ -71,15 +73,6 @@
       splash.classList.add('gone');
       watching = true;
       showHint();
-      // Start unlocked — lock kicks in after 60s
-      gestureLocked = false;
-      app.classList.remove('locked');
-      setTimeout(() => {
-        if (!gestureLocked) {
-          lockGestures();
-          toast('🔒 Locked', 800);
-        }
-      }, LOCK_INITIAL_MS);
     } catch (e) {
       spinner.hidden = true;
       splash.classList.remove('gone');
@@ -259,114 +252,16 @@
   $('#watchBtn').addEventListener('click', () => { video.muted = false; startStream(); });
 
   // ================================================================
-  // GESTURE LOCK
-  // ================================================================
-  const LOCK_HOLD_MS = 2500;       // how long to hold to unlock
-  const LOCK_IDLE_MS = 45000;      // 45 seconds idle → re-lock
-  const LOCK_INITIAL_MS = 60000;   // lock kicks in 60s after launch
-  const lockBtn = $('#lockBtn');
-  const ringProgress = $('#ringProgress');
-  const lockIcon = $('#lockIcon');
-  let gestureLocked = true;
-  let lockHoldTimer = null;
-  let lockShowTimer = null;
-  let idleTimer = null;
-
-  // Start UNLOCKED — lock kicks in after LOCK_INITIAL_MS
-  // (don't add 'locked' class on load)
-
-  function lockGestures() {
-    gestureLocked = true;
-    app.classList.add('locked');
-    lockBtn.classList.remove('visible', 'holding');
-    ringProgress.style.strokeDashoffset = '376.99';
-    lockIcon.textContent = '🔒';
-    clearTimeout(idleTimer);
-  }
-
-  function unlockGestures() {
-    gestureLocked = false;
-    app.classList.remove('locked');
-    lockBtn.classList.remove('visible', 'holding');
-    lockIcon.textContent = '🔓';
-    // briefly show the unlocked icon
-    lockBtn.classList.add('visible');
-    setTimeout(() => lockBtn.classList.remove('visible'), 800);
-    toast('🔓 Unlocked', 800);
-    buzz();
-    resetIdleTimer();
-  }
-
-  function resetIdleTimer() {
-    clearTimeout(idleTimer);
-    if (!gestureLocked) {
-      idleTimer = setTimeout(() => {
-        lockGestures();
-        toast('🔒 Locked', 800);
-      }, LOCK_IDLE_MS);
-    }
-  }
-
-  // Tap on lock overlay → show the faint lock icon
-  // The overlay covers the stage only when locked
-  $('#lockOverlay').addEventListener('pointerdown', e => {
-    // If tapping the lock button itself, that's handled below
-    if (e.target.closest('#lockBtn') && lockBtn.classList.contains('visible')) return;
-    // Otherwise show the lock icon
-    e.preventDefault();
-    lockBtn.classList.add('visible');
-    clearTimeout(lockShowTimer);
-    lockShowTimer = setTimeout(() => {
-      if (gestureLocked) lockBtn.classList.remove('visible');
-    }, 3000);
-  });
-
-  // Hold-to-unlock on the lock button
-  lockBtn.addEventListener('pointerdown', e => {
-    if (!gestureLocked) return;
-    e.preventDefault();
-    e.stopPropagation();
-    lockBtn.classList.add('holding');
-    // The CSS transition draws the ring over LOCK_HOLD_MS
-    // Force a reflow so the transition starts from the reset position
-    ringProgress.style.strokeDashoffset = '376.99';
-    ringProgress.offsetHeight;  // force reflow
-    lockBtn.classList.remove('holding');
-    requestAnimationFrame(() => {
-      lockBtn.classList.add('holding');
-    });
-    buzz();
-    lockHoldTimer = setTimeout(() => {
-      unlockGestures();
-    }, LOCK_HOLD_MS);
-  });
-
-  // Release before ring completes → cancel
-  const cancelHold = () => {
-    if (!lockHoldTimer) return;
-    clearTimeout(lockHoldTimer);
-    lockHoldTimer = null;
-    lockBtn.classList.remove('holding');
-    ringProgress.style.strokeDashoffset = '376.99';
-  };
-  lockBtn.addEventListener('pointerup', cancelHold);
-  lockBtn.addEventListener('pointercancel', cancelHold);
-  lockBtn.addEventListener('pointerleave', cancelHold);
-
-  // ================================================================
-  // GESTURES ON THE VIDEO (gated by lock)
+  // GESTURES ON THE VIDEO
   // ================================================================
   let sx = 0, sy = 0, st = 0, tracking = false;
   stage.addEventListener('pointerdown', e => {
-    if (gestureLocked) return;        // ← locked: ignore
     if (e.target.closest('button')) return;
     tracking = true; sx = e.clientX; sy = e.clientY; st = Date.now();
-    resetIdleTimer();
   });
   stage.addEventListener('pointerup', e => {
     if (!tracking) return;
     tracking = false;
-    resetIdleTimer();
     const dx = e.clientX - sx, dy = e.clientY - sy, ax = Math.abs(dx), ay = Math.abs(dy);
     const min = Math.max(40, Math.min(stage.clientWidth, stage.clientHeight) * 0.12);
 
@@ -394,7 +289,6 @@
     app.classList.toggle('controls', on);
     clearTimeout(ctrlTimer);
     if (on) ctrlTimer = setTimeout(() => app.classList.remove('controls'), 4000);
-    resetIdleTimer();
   }
 
   function showHint() {
@@ -409,7 +303,6 @@
   if (remoteHandle) {
     remoteHandle.addEventListener('click', () => {
       app.classList.toggle('remote-hidden');
-      resetIdleTimer();
     });
     // Swipe up on handle to show remote
     let handleY = 0;
@@ -425,7 +318,6 @@
   $('#topbar').addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
     toggleControls(true);
-    resetIdleTimer();
     const act = b.dataset.act;
     if (act === 'mute') {
       video.muted = !video.muted;
@@ -456,7 +348,6 @@
   const remote = $('#remote');
   remote.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    resetIdleTimer();
     if (b.dataset.key) {
       if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
       sendKey(b.dataset.key);
@@ -471,17 +362,18 @@
   });
 
   // ---------- direct channel entry ----------
-  let entry = '', entryTimer;
+  let entry = '', clearTimer;
   function addDigit(d) {
     buzz();
     if (entry.length >= 4) entry = '';
     entry += d;
     renderDigits();
-    clearTimeout(entryTimer);
-    entryTimer = setTimeout(goChannel, 2500);
+    // Auto-clear digits after 30s without pressing Go
+    clearTimeout(clearTimer);
+    clearTimer = setTimeout(() => { entry = ''; renderDigits(); }, 30000);
   }
   function goChannel() {
-    clearTimeout(entryTimer);
+    clearTimeout(clearTimer);
     if (!entry) return;
     toast('CH ' + entry, 1500);
     sendKey('Channel', entry);
