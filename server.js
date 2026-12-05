@@ -197,13 +197,13 @@ http.createServer(async (req, res) => {
 
     if (p === '/api/restart-stream' && req.method === 'POST') {
       log('Stream restart requested (channel change)');
-      if (ffmpeg) {
-        const p = ffmpeg; ffmpeg = null;
-        try { p.kill('SIGKILL'); } catch {}
-      }
+      stopStream();
       lastViewerHit = Date.now();
-      clearHls();
-      startStream();
+      // Wait for old FFmpeg to fully exit before clearing and restarting
+      setTimeout(() => {
+        clearHls();
+        startStream();
+      }, 1500);
       return json(res, 200, { ok: true });
     }
 
