@@ -28,9 +28,12 @@
   }
   const buzz = () => navigator.vibrate && navigator.vibrate(15);
 
+  const CH_KEYS = new Set(['Ch+', 'Ch-', 'Channel']);
+
   async function sendKey(name, digits) {
     buzz();
     const value = name === 'Channel' ? 'Channel' : KEYS[name];
+    const isChChange = CH_KEYS.has(name);
     try {
       const r = await fetch('/api/key', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -38,6 +41,18 @@
       });
       const j = await r.json();
       if (!j.ok) toast('Remote error', 1500);
+      // After a channel change, restart the stream so FFmpeg flushes old segments
+      if (isChChange && j.ok) {
+        setTimeout(() => {
+          fetch('/api/restart-stream', { method: 'POST' }).catch(() => {});
+          // Jump to live edge once new segments arrive
+          if (hls) {
+            setTimeout(() => {
+              if (hls && hls.liveSyncPosition) video.currentTime = hls.liveSyncPosition;
+            }, 2500);
+          }
+        }, 1500);  // give the TiVo a moment to actually change
+      }
     } catch { toast('No connection', 1500); }
   }
 
@@ -77,12 +92,13 @@
   function attach(url) {
     if (window.Hls && Hls.isSupported()) {            // Android / desktop Chrome
       hls = new Hls({
-        liveSyncDurationCount: 2,
-        liveMaxLatencyDurationCount: 5,
-        maxLiveSyncPlaybackRate: 1.15,
-        backBufferLength: 10,
+        liveSyncDurationCount: 1,
+        liveMaxLatencyDurationCount: 3,
+        maxLiveSyncPlaybackRate: 1.5,
+        backBufferLength: 5,
         manifestLoadingMaxRetry: 6,
         levelLoadingMaxRetry: 6,
+        lowLatencyMode: true,
       });
       hls.on(Hls.Events.ERROR, (_, d) => {
         if (!d.fatal) return;

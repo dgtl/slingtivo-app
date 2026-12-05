@@ -195,6 +195,18 @@ http.createServer(async (req, res) => {
       return json(res, 200, { ok: status < 400, status });
     }
 
+    if (p === '/api/restart-stream' && req.method === 'POST') {
+      log('Stream restart requested (channel change)');
+      if (ffmpeg) {
+        const p = ffmpeg; ffmpeg = null;
+        try { p.kill('SIGKILL'); } catch {}
+      }
+      lastViewerHit = Date.now();
+      clearHls();
+      startStream();
+      return json(res, 200, { ok: true });
+    }
+
     if (p === '/api/update' && req.method === 'POST') {
       await autoUpdate();
       return json(res, 200, { ok: true, message: 'Update check complete' });
