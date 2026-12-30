@@ -1,14 +1,15 @@
 // SlingTiVo PWA server
 // Runs on the same Windows PC as Slinger. No npm install needed (Node 18+).
 // - Pulls the Slinger stream with FFmpeg and turns it into HLS (starts on demand, stops when idle)
-// - Serves the phone app (PWA)
+// - Serves the phone app (PWA) + CubeTV Fire TV remote
 // - Relays remote-control buttons to Slinger's /Remote page
+// - Sends ADB commands to Fire TV Cube for CubeTV remote
 
 const http = require('http');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 
 const CFG = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8'));
 const PUBLIC = path.join(__dirname, 'public');
@@ -18,7 +19,8 @@ const PLAYLIST = path.join(HLS, 'live.m3u8');
 // ── Auto-update from GitHub on startup ──
 const GITHUB_REPO = 'dgtl/slingtivo-app';
 const GITHUB_BRANCH = 'main';
-const UPDATE_FILES = ['index.html', 'style.css', 'app.js', 'sw.js'];
+const UPDATE_FILES = ['index.html', 'style.css', 'app.js', 'sw.js',
+  'cubetv/index.html', 'cubetv/style.css', 'cubetv/app.js', 'cubetv/sw.js', 'cubetv/manifest.webmanifest'];
 
 function fetchGitHub(filePath) {
   return new Promise((resolve, reject) => {
@@ -42,6 +44,7 @@ async function autoUpdate() {
     try {
       const content = await fetchGitHub(file);
       const dest = path.join(PUBLIC, file);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
       const existing = fs.existsSync(dest) ? fs.readFileSync(dest, 'utf8') : '';
       if (content !== existing) {
         fs.writeFileSync(dest, content, 'utf8');
@@ -146,6 +149,31 @@ function sendKey(name, value, digits) {
   });
 }
 
+// ── Fire TV Cube ADB remote ──
+const ADB_PATH = CFG.adbPath || 'C:\\platform-tools\\platform-tools\\adb.exe';
+const FIRETV_IP = CFG.fireTvIp || '192.168.86.85';
+const FIRETV_PORT = CFG.fireTvPort || 5555;
+
+function adbCommand(args) {
+  return new Promise((resolve, reject) => {
+    execFile(ADB_PATH, args, { timeout: 8000 }, (err, stdout, stderr) => {
+      if (err) reject(err);
+      else resolve(stdout.trim());
+    });
+  });
+}
+
+async function adbConnect() {
+  try {
+    const result = await adbCommand(['connect', `${FIRETV_IP}:${FIRETV_PORT}`]);
+    log('ADB:', result);
+    return result;
+  } catch (e) {
+    log('ADB connect failed:', e.message);
+    return null;
+  }
+}
+
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json',
@@ -216,6 +244,64 @@ http.createServer(async (req, res) => {
       return json(res, 200, { running: !!ffmpeg, uptime: ffmpeg ? Math.round((Date.now() - startedAt) / 1000) : 0 });
     }
 
+    // ── Fire TV Cube ADB endpoints ──
+    if (p === '/api/firetv/key' && req.method === 'POST') {
+      const { keycode } = JSON.parse(await readBody(req) || '{}');
+      if (!keycode && keycode !== 0) return json(res, 400, { ok: false, error: 'Missing keycode' });
+      try {
+        await adbCommand(['shell', 'input', 'keyevent', String(keycode)]);
+        return json(res, 200, { ok: true });
+      } catch (e) {
+        log('ADB key error:', e.message);
+        return json(res, 500, { ok: false, error: e.message });
+      }
+    }
+
+    if (p === '/api/firetv/text' && req.method === 'POST') {
+      const { text } = JSON.parse(await readBody(req) || '{}');
+      if (!text) return json(res, 400, { ok: false, error: 'Missing text' });
+      try {
+        // Replace spaces with %s for ADB input
+        await adbCommand(['shell', 'input', 'text', text.replace(/ /g, '%s')]);
+        return json(res, 200, { ok: true });
+      } catch (e) {
+        log('ADB text error:', e.message);
+        return json(res, 500, { ok: false, error: e.message });
+      }
+    }
+
+    if (p === '/api/firetv/app' && req.method === 'POST') {
+      const { pkg } = JSON.parse(await readBody(req) || '{}');
+      if (!pkg) return json(res, 400, { ok: false, error: 'Missing package' });
+      try {
+        await adbCommand(['shell', 'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1']);
+        return json(res, 200, { ok: true });
+      } catch (e) {
+        log('ADB app error:', e.message);
+        return json(res, 500, { ok: false, error: e.message });
+      }
+    }
+
+    if (p === '/api/firetv/status') {
+      try {
+        const result = await adbCommand(['devices']);
+        const connected = result.includes(FIRETV_IP);
+        return json(res, 200, { ok: true, connected });
+      } catch (e) {
+        return json(res, 200, { ok: false, connected: false, error: e.message });
+      }
+    }
+
+    if (p === '/api/firetv/connect' && req.method === 'POST') {
+      try {
+        const result = await adbConnect();
+        const connected = result && (result.includes('connected') || result.includes('already'));
+        return json(res, 200, { ok: true, connected, result });
+      } catch (e) {
+        return json(res, 500, { ok: false, error: e.message });
+      }
+    }
+
     if (p.startsWith('/hls/')) {
       lastViewerHit = Date.now();
       const f = path.join(HLS, path.basename(p));
@@ -223,7 +309,10 @@ http.createServer(async (req, res) => {
     }
 
     // App files
-    let f = path.join(PUBLIC, path.normalize(p === '/' ? '/index.html' : p));
+    let fp = p;
+    if (fp === '/') fp = '/index.html';
+    else if (fp.endsWith('/')) fp += 'index.html';
+    let f = path.join(PUBLIC, path.normalize(fp));
     if (!f.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
     const cache = 'no-cache';   // always revalidate so updates show up right away (also stops Cloudflare edge caching)
     return sendFile(res, f, cache);
@@ -234,4 +323,6 @@ http.createServer(async (req, res) => {
 }).listen(CFG.port, async () => {
   log(`SlingTiVo app running on http://localhost:${CFG.port}`);
   await autoUpdate().catch(e => log('Auto-update failed:', e.message));
+  // Connect to Fire TV Cube via ADB
+  adbConnect().catch(() => {});
 });

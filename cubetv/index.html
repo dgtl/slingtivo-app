@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0a0c10">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="CubeTV">
+  <link rel="manifest" href="/cubetv/manifest.webmanifest">
+  <link rel="stylesheet" href="/cubetv/style.css?v=1">
+  <title>CubeTV</title>
+</head>
+<body>
+  <div id="app">
+    <header>
+      <div class="brand">CUBE<span>TV</span></div>
+      <div id="status" class="status offline" title="Disconnected">
+        <span class="dot"></span>
+        <span class="label">Offline</span>
+      </div>
+    </header>
+
+    <div class="remote">
+      <!-- Power -->
+      <div class="row one">
+        <button data-key="26" class="power" data-confirm="Send Power to Fire TV?">&#x23FB; Power</button>
+      </div>
+
+      <!-- Navigation row: Back / D-pad / Home -->
+      <div class="nav">
+        <div class="col side-btns">
+          <button data-key="4" class="nav-btn">&#x2190; Back</button>
+          <button data-key="82" class="nav-btn dim">&#x2630; Menu</button>
+        </div>
+        <div class="dpad">
+          <button data-key="19" class="up">&#x25B2;</button>
+          <button data-key="21" class="left">&#x25C0;</button>
+          <button data-key="23" class="ok">OK</button>
+          <button data-key="22" class="right">&#x25B6;</button>
+          <button data-key="20" class="down">&#x25BC;</button>
+        </div>
+        <div class="col side-btns">
+          <button data-key="3" class="nav-btn">&#x2302; Home</button>
+          <button data-act="recents" class="nav-btn dim">Recent</button>
+        </div>
+      </div>
+
+      <!-- Transport -->
+      <div class="row five transport">
+        <button data-key="89">&#x25C0;&#x25C0;</button>
+        <button data-key="126">&#x25B6;</button>
+        <button data-key="127">&#x275A;&#x275A;</button>
+        <button data-key="90">&#x25B6;&#x25B6;</button>
+        <button data-key="85" class="playpause">&#x25B6;&#x275A;&#x275A;</button>
+      </div>
+
+      <!-- Volume -->
+      <div class="row three vol-row">
+        <button data-key="25" class="vol">Vol &minus;</button>
+        <button data-key="164" class="vol mute-btn">Mute</button>
+        <button data-key="24" class="vol">Vol +</button>
+      </div>
+
+      <!-- App Shortcuts -->
+      <div class="apps-label">Apps</div>
+      <div class="row apps">
+        <button data-app="com.google.android.youtube.tvunplugged" class="app-btn">YouTube TV</button>
+        <button data-app="com.netflix.ninja" class="app-btn">Netflix</button>
+        <button data-app="com.amazon.avod" class="app-btn">Prime</button>
+        <button data-app="com.amazon.firetv.youtube" class="app-btn">YouTube</button>
+        <button data-app="com.hulu.plus" class="app-btn">Hulu</button>
+        <button data-app="com.amazon.tv.launcher" class="app-btn">Fire Home</button>
+      </div>
+
+      <!-- Search / Text Input -->
+      <div class="search-row">
+        <input type="text" id="searchInput" placeholder="Type to search..." autocomplete="off" autocorrect="off" spellcheck="false">
+        <button id="sendText" class="send-btn">Send</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/cubetv/app.js?v=1"></script>
+</body>
+</html>
