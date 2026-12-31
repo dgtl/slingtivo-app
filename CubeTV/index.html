@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0a0c10">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="CubeTV">
+  <link rel="manifest" href="/CubeTV/manifest.webmanifest">
+  <link rel="icon" href="/CubeTV/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/CubeTV/icons/icon-180.png">
+  <link rel="stylesheet" href="/CubeTV/style.css?v=2">
+  <title>CubeTV</title>
+</head>
+<body>
+  <div id="app">
+    <!-- VIDEO -->
+    <section id="stage">
+      <video id="video" playsinline webkit-playsinline></video>
+      <div id="splash">
+        <div class="logo">CUBE<span>TV</span></div>
+        <button id="watchBtn" class="big">▶ Watch</button>
+        <div id="splashMsg"></div>
+      </div>
+      <div id="spinner" hidden></div>
+      <div id="toast"></div>
+      <div id="topbar">
+        <button data-act="mute" id="muteBtn" aria-label="Mute">🔊</button>
+        <button data-act="float" aria-label="Float video"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2"/><rect x="12" y="11.5" width="7" height="5.5" rx="1" fill="currentColor"/></svg></button>
+        <button data-act="reload" aria-label="Reload stream">⟳</button>
+        <button data-act="remote" aria-label="Show remote"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="8" r="2.2"/></svg></button>
+        <button data-act="fullscreen" aria-label="Full screen">⛶</button>
+      </div>
+      <div id="gestureHint">Tap for controls</div>
+    </section>
+
+    <!-- REMOTE HANDLE -->
+    <div id="remoteHandle" data-act="toggleRemote"><div class="handle-bar"></div></div>
+
+    <!-- FIRE TV REMOTE -->
+    <section id="remote">
+      <!-- Nav: Back / D-pad / Home -->
+      <div class="nav">
+        <div class="col side-btns">
+          <button data-ftv="4" class="nav-btn">← Back</button>
+          <button data-ftv="82" class="nav-btn dim">☰ Menu</button>
+        </div>
+        <div class="dpad">
+          <button data-ftv="19" class="up">▲</button>
+          <button data-ftv="21" class="left">◀</button>
+          <button data-ftv="23" class="ok">OK</button>
+          <button data-ftv="22" class="right">▶</button>
+          <button data-ftv="20" class="down">▼</button>
+        </div>
+        <div class="col side-btns">
+          <button data-ftv="3" class="nav-btn">⌂ Home</button>
+          <button data-act="recents" class="nav-btn dim">Recent</button>
+        </div>
+      </div>
+
+      <!-- Transport -->
+      <div class="row five transport">
+        <button data-ftv="89">◀◀</button>
+        <button data-ftv="126">▶</button>
+        <button data-ftv="127">❚❚</button>
+        <button data-ftv="90">▶▶</button>
+        <button data-ftv="85" class="playpause">▶❚❚</button>
+      </div>
+
+      <!-- Volume -->
+      <div class="row three vol-row">
+        <button data-ftv="25">Vol −</button>
+        <button data-ftv="164" class="dim">Mute</button>
+        <button data-ftv="24">Vol +</button>
+      </div>
+
+      <!-- App Shortcuts -->
+      <div class="apps-label">Apps</div>
+      <div class="row apps">
+        <button data-app="com.google.android.youtube.tvunplugged">YouTube TV</button>
+        <button data-app="com.netflix.ninja">Netflix</button>
+        <button data-app="com.amazon.avod">Prime</button>
+        <button data-app="com.amazon.firetv.youtube">YouTube</button>
+        <button data-app="com.hulu.plus">Hulu</button>
+        <button data-app="com.amazon.tv.launcher">Fire Home</button>
+      </div>
+
+      <!-- Search -->
+      <div class="search-row">
+        <input type="text" id="searchInput" placeholder="Type to search..." autocomplete="off" autocorrect="off" spellcheck="false">
+        <button id="sendText" class="send-btn">Send</button>
+      </div>
+
+      <!-- Power -->
+      <div class="row one">
+        <button data-ftv="26" data-confirm="Send Power to Fire TV?" class="power">⏻ Power</button>
+      </div>
+    </section>
+  </div>
+  <script src="/CubeTV/hls.min.js"></script>
+  <script src="/CubeTV/app.js?v=2"></script>
+</body>
+</html>

@@ -1,9 +1,0 @@
-{
-  "name": "CubeTV Remote",
-  "short_name": "CubeTV",
-  "start_url": "/cubetv/",
-  "display": "standalone",
-  "background_color": "#0a0c10",
-  "theme_color": "#0a0c10",
-  "orientation": "portrait"
-}

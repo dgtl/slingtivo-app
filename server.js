@@ -1,9 +1,8 @@
-// SlingTiVo PWA server
+// SlingTiVo + CubeTV PWA server
 // Runs on the same Windows PC as Slinger. No npm install needed (Node 18+).
-// - Pulls the Slinger stream with FFmpeg and turns it into HLS (starts on demand, stops when idle)
-// - Serves the phone app (PWA) + CubeTV Fire TV remote
-// - Relays remote-control buttons to Slinger's /Remote page
-// - Sends ADB commands to Fire TV Cube for CubeTV remote
+// - Two independent FFmpeg/HLS pipelines: SlingTiVo + GearTV
+// - Serves both PWAs: /SlingTiVo/ and /CubeTV/
+// - Relays TiVo remote buttons to Slinger, Fire TV Cube buttons via ADB
 
 const http = require('http');
 const https = require('https');
@@ -13,14 +12,18 @@ const { spawn, execFile } = require('child_process');
 
 const CFG = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8'));
 const PUBLIC = path.join(__dirname, 'public');
-const HLS = path.join(__dirname, 'hls');
-const PLAYLIST = path.join(HLS, 'live.m3u8');
 
 // ── Auto-update from GitHub on startup ──
 const GITHUB_REPO = 'dgtl/slingtivo-app';
 const GITHUB_BRANCH = 'main';
-const UPDATE_FILES = ['index.html', 'style.css', 'app.js', 'sw.js',
-  'cubetv/index.html', 'cubetv/style.css', 'cubetv/app.js', 'cubetv/sw.js', 'cubetv/manifest.webmanifest'];
+const UPDATE_FILES = [
+  'SlingTiVo/index.html', 'SlingTiVo/style.css', 'SlingTiVo/app.js', 'SlingTiVo/sw.js',
+  'SlingTiVo/manifest.webmanifest',
+  'SlingTiVo/icons/icon-180.png', 'SlingTiVo/icons/icon-192.png', 'SlingTiVo/icons/icon-512.png',
+  'CubeTV/index.html', 'CubeTV/style.css', 'CubeTV/app.js', 'CubeTV/sw.js',
+  'CubeTV/manifest.webmanifest',
+  'CubeTV/icons/icon-180.png', 'CubeTV/icons/icon-192.png', 'CubeTV/icons/icon-512.png',
+];
 
 function fetchGitHub(filePath) {
   return new Promise((resolve, reject) => {
@@ -28,12 +31,12 @@ function fetchGitHub(filePath) {
     https.get(url, { headers: { 'User-Agent': 'SlingTiVoApp' } }, res => {
       if (res.statusCode === 301 || res.statusCode === 302) {
         https.get(res.headers.location, { headers: { 'User-Agent': 'SlingTiVoApp' } }, res2 => {
-          let d = ''; res2.on('data', c => d += c); res2.on('end', () => resolve(d));
+          const chunks = []; res2.on('data', c => chunks.push(c)); res2.on('end', () => resolve(Buffer.concat(chunks)));
         }).on('error', reject);
         return;
       }
       if (res.statusCode !== 200) return reject(new Error(`HTTP ${res.statusCode} for ${filePath}`));
-      let d = ''; res.on('data', c => d += c); res.on('end', () => resolve(d));
+      const chunks = []; res.on('data', c => chunks.push(c)); res.on('end', () => resolve(Buffer.concat(chunks)));
     }).on('error', reject);
   });
 }
@@ -45,9 +48,9 @@ async function autoUpdate() {
       const content = await fetchGitHub(file);
       const dest = path.join(PUBLIC, file);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
-      const existing = fs.existsSync(dest) ? fs.readFileSync(dest, 'utf8') : '';
-      if (content !== existing) {
-        fs.writeFileSync(dest, content, 'utf8');
+      const existing = fs.existsSync(dest) ? fs.readFileSync(dest) : Buffer.alloc(0);
+      if (!content.equals(existing)) {
+        fs.writeFileSync(dest, content);
         log(`  Updated: ${file}`);
       } else {
         log(`  Current: ${file}`);
@@ -59,25 +62,39 @@ async function autoUpdate() {
   log('Update check done.');
 }
 
-let ffmpeg = null;
-let lastViewerHit = 0;
-let startedAt = 0;
-
 function log(...a) { console.log(new Date().toLocaleTimeString(), ...a); }
 
-function clearHls() {
-  fs.mkdirSync(HLS, { recursive: true });
-  for (const f of fs.readdirSync(HLS)) { try { fs.unlinkSync(path.join(HLS, f)); } catch {} }
+// ── Dual-stream FFmpeg pipelines ──
+const BOXES = {
+  slingtivo: {
+    streamUrl: CFG.slingerStreamUrl,
+    hlsDir: path.join(__dirname, 'hls-slingtivo'),
+    hlsPath: '/hls/slingtivo/',
+    ffmpeg: null, lastHit: 0, startedAt: 0,
+  },
+  geartv: {
+    streamUrl: CFG.gearTvStreamUrl,
+    hlsDir: path.join(__dirname, 'hls-geartv'),
+    hlsPath: '/hls/geartv/',
+    ffmpeg: null, lastHit: 0, startedAt: 0,
+  },
+};
+
+function clearHls(box) {
+  fs.mkdirSync(box.hlsDir, { recursive: true });
+  for (const f of fs.readdirSync(box.hlsDir)) { try { fs.unlinkSync(path.join(box.hlsDir, f)); } catch {} }
 }
 
-function startStream() {
-  if (ffmpeg) return;
-  clearHls();
-  const input = CFG.slingerStreamUrl;
+function startStream(box) {
+  if (box.ffmpeg) return;
+  clearHls(box);
+  const input = box.streamUrl;
+  if (!input) { log('No stream URL configured for box'); return; }
   const video = CFG.transcode
     ? ['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-b:v', CFG.videoBitrate || '3000k',
        '-g', '60', '-sc_threshold', '0', '-c:a', 'aac', '-b:a', '128k']
     : ['-c', 'copy'];
+  const playlist = path.join(box.hlsDir, 'live.m3u8');
   const args = [
     '-hide_banner', '-loglevel', 'warning',
     '-fflags', '+genpts+discardcorrupt', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5',
@@ -87,44 +104,45 @@ function startStream() {
     '-hls_time', String(CFG.segmentSeconds || 2),
     '-hls_list_size', '6',
     '-hls_flags', 'delete_segments+omit_endlist+independent_segments',
-    '-hls_segment_filename', path.join(HLS, 'seg%05d.ts'),
-    PLAYLIST,
-    // second output: audio-only stream the phone switches to in the background
+    '-hls_segment_filename', path.join(box.hlsDir, 'seg%05d.ts'),
+    playlist,
     '-map', '0:a:0', '-vn', '-c:a', 'aac', '-b:a', '96k',
     '-f', 'hls',
     '-hls_time', String(CFG.segmentSeconds || 2),
     '-hls_list_size', '6',
     '-hls_flags', 'delete_segments+omit_endlist',
-    '-hls_segment_filename', path.join(HLS, 'aud%05d.ts'),
-    path.join(HLS, 'audio.m3u8'),
+    '-hls_segment_filename', path.join(box.hlsDir, 'aud%05d.ts'),
+    path.join(box.hlsDir, 'audio.m3u8'),
   ];
   log('Starting FFmpeg:', input);
-  startedAt = Date.now();
-  ffmpeg = spawn(CFG.ffmpegPath || 'ffmpeg', args, { windowsHide: true });
-  ffmpeg.stderr.on('data', d => process.stdout.write('[ffmpeg] ' + d));
-  ffmpeg.on('exit', code => {
+  box.startedAt = Date.now();
+  box.ffmpeg = spawn(CFG.ffmpegPath || 'ffmpeg', args, { windowsHide: true });
+  box.ffmpeg.stderr.on('data', d => process.stdout.write('[ffmpeg] ' + d));
+  box.ffmpeg.on('exit', code => {
     log('FFmpeg exited', code);
-    ffmpeg = null;
-    // auto-restart if someone is still watching
-    if (Date.now() - lastViewerHit < 15000) setTimeout(startStream, 2000);
+    box.ffmpeg = null;
+    if (Date.now() - box.lastHit < 15000) setTimeout(() => startStream(box), 2000);
   });
 }
 
-function stopStream() {
-  if (!ffmpeg) return;
-  log('No viewers, stopping stream');
-  const p = ffmpeg; ffmpeg = null;
+function stopStream(box) {
+  if (!box.ffmpeg) return;
+  log('Stopping stream');
+  const p = box.ffmpeg; box.ffmpeg = null;
   try { p.kill('SIGKILL'); } catch {}
 }
 
-// stop FFmpeg when nobody has asked for video in a while (frees the Slingbox for VLC)
 setInterval(() => {
-  if (ffmpeg && Date.now() - lastViewerHit > (CFG.idleStopSeconds || 60) * 1000) stopStream();
+  for (const name of Object.keys(BOXES)) {
+    const box = BOXES[name];
+    if (box.ffmpeg && Date.now() - box.lastHit > (CFG.idleStopSeconds || 60) * 1000) {
+      log(`No viewers for ${name}, stopping`);
+      stopStream(box);
+    }
+  }
 }, 5000);
 
-// Send a key to Slinger exactly like its own remote page does (form POST, name=value)
-// Uses raw http.request so header names keep their exact case: Slinger looks for "Host:" (capital H)
-// and breaks on the lowercase headers that fetch() sends.
+// ── Slinger remote (TiVo IR) ──
 function sendKey(name, value, digits) {
   const form = new URLSearchParams();
   form.set(name, String(value));
@@ -156,9 +174,8 @@ const FIRETV_PORT = CFG.fireTvPort || 5555;
 
 function adbCommand(args) {
   return new Promise((resolve, reject) => {
-    execFile(ADB_PATH, args, { timeout: 8000 }, (err, stdout, stderr) => {
-      if (err) reject(err);
-      else resolve(stdout.trim());
+    execFile(ADB_PATH, args, { timeout: 8000 }, (err, stdout) => {
+      if (err) reject(err); else resolve(stdout.trim());
     });
   });
 }
@@ -168,12 +185,10 @@ async function adbConnect() {
     const result = await adbCommand(['connect', `${FIRETV_IP}:${FIRETV_PORT}`]);
     log('ADB:', result);
     return result;
-  } catch (e) {
-    log('ADB connect failed:', e.message);
-    return null;
-  }
+  } catch (e) { log('ADB connect failed:', e.message); return null; }
 }
 
+// ── HTTP ──
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json',
@@ -203,16 +218,19 @@ http.createServer(async (req, res) => {
   const p = decodeURIComponent(url.pathname);
 
   try {
-    // Start / keep-alive. Responds once the first HLS playlist exists.
     if (p === '/api/start' && req.method === 'POST') {
-      lastViewerHit = Date.now();
-      startStream();
+      const boxName = url.searchParams.get('box') || 'slingtivo';
+      const box = BOXES[boxName];
+      if (!box) return json(res, 400, { ok: false, error: 'Unknown box' });
+      box.lastHit = Date.now();
+      startStream(box);
+      const playlist = path.join(box.hlsDir, 'live.m3u8');
       const deadline = Date.now() + 25000;
       while (Date.now() < deadline) {
-        if (fs.existsSync(PLAYLIST)) return json(res, 200, { ok: true, url: '/hls/live.m3u8' });
+        if (fs.existsSync(playlist)) return json(res, 200, { ok: true, url: box.hlsPath + 'live.m3u8' });
         await new Promise(r => setTimeout(r, 300));
       }
-      return json(res, 504, { ok: false, error: 'Stream did not start. Is Slinger running and the Slingbox free?' });
+      return json(res, 504, { ok: false, error: 'Stream did not start. Is Slinger running?' });
     }
 
     if (p === '/api/key' && req.method === 'POST') {
@@ -224,105 +242,72 @@ http.createServer(async (req, res) => {
     }
 
     if (p === '/api/restart-stream' && req.method === 'POST') {
-      log('Stream restart requested (channel change)');
-      stopStream();
-      lastViewerHit = Date.now();
-      // Wait for old FFmpeg to fully exit before clearing and restarting
-      setTimeout(() => {
-        clearHls();
-        startStream();
-      }, 1500);
+      const boxName = url.searchParams.get('box') || 'slingtivo';
+      const box = BOXES[boxName];
+      if (!box) return json(res, 400, { ok: false, error: 'Unknown box' });
+      log(`Stream restart for ${boxName}`);
+      stopStream(box);
+      box.lastHit = Date.now();
+      setTimeout(() => { clearHls(box); startStream(box); }, 1500);
       return json(res, 200, { ok: true });
     }
 
-    if (p === '/api/update' && req.method === 'POST') {
-      await autoUpdate();
-      return json(res, 200, { ok: true, message: 'Update check complete' });
-    }
-
-    if (p === '/api/status') {
-      return json(res, 200, { running: !!ffmpeg, uptime: ffmpeg ? Math.round((Date.now() - startedAt) / 1000) : 0 });
-    }
-
-    // ── Fire TV Cube ADB endpoints ──
     if (p === '/api/firetv/key' && req.method === 'POST') {
       const { keycode } = JSON.parse(await readBody(req) || '{}');
-      if (!keycode && keycode !== 0) return json(res, 400, { ok: false, error: 'Missing keycode' });
-      try {
-        await adbCommand(['shell', 'input', 'keyevent', String(keycode)]);
-        return json(res, 200, { ok: true });
-      } catch (e) {
-        log('ADB key error:', e.message);
-        return json(res, 500, { ok: false, error: e.message });
-      }
+      if (!keycode && keycode !== 0) return json(res, 400, { ok: false });
+      try { await adbCommand(['shell', 'input', 'keyevent', String(keycode)]); return json(res, 200, { ok: true }); }
+      catch (e) { return json(res, 500, { ok: false, error: e.message }); }
     }
 
     if (p === '/api/firetv/text' && req.method === 'POST') {
       const { text } = JSON.parse(await readBody(req) || '{}');
-      if (!text) return json(res, 400, { ok: false, error: 'Missing text' });
-      try {
-        // Replace spaces with %s for ADB input
-        await adbCommand(['shell', 'input', 'text', text.replace(/ /g, '%s')]);
-        return json(res, 200, { ok: true });
-      } catch (e) {
-        log('ADB text error:', e.message);
-        return json(res, 500, { ok: false, error: e.message });
-      }
+      if (!text) return json(res, 400, { ok: false });
+      try { await adbCommand(['shell', 'input', 'text', text.replace(/ /g, '%s')]); return json(res, 200, { ok: true }); }
+      catch (e) { return json(res, 500, { ok: false, error: e.message }); }
     }
 
     if (p === '/api/firetv/app' && req.method === 'POST') {
       const { pkg } = JSON.parse(await readBody(req) || '{}');
-      if (!pkg) return json(res, 400, { ok: false, error: 'Missing package' });
-      try {
-        await adbCommand(['shell', 'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1']);
-        return json(res, 200, { ok: true });
-      } catch (e) {
-        log('ADB app error:', e.message);
-        return json(res, 500, { ok: false, error: e.message });
-      }
+      if (!pkg) return json(res, 400, { ok: false });
+      try { await adbCommand(['shell', 'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1']); return json(res, 200, { ok: true }); }
+      catch (e) { return json(res, 500, { ok: false, error: e.message }); }
     }
 
     if (p === '/api/firetv/status') {
-      try {
-        const result = await adbCommand(['devices']);
-        const connected = result.includes(FIRETV_IP);
-        return json(res, 200, { ok: true, connected });
-      } catch (e) {
-        return json(res, 200, { ok: false, connected: false, error: e.message });
-      }
+      try { const r = await adbCommand(['devices']); return json(res, 200, { ok: true, connected: r.includes(FIRETV_IP) }); }
+      catch { return json(res, 200, { ok: false, connected: false }); }
     }
 
     if (p === '/api/firetv/connect' && req.method === 'POST') {
-      try {
-        const result = await adbConnect();
-        const connected = result && (result.includes('connected') || result.includes('already'));
-        return json(res, 200, { ok: true, connected, result });
-      } catch (e) {
-        return json(res, 500, { ok: false, error: e.message });
-      }
+      try { const r = await adbConnect(); return json(res, 200, { ok: true, connected: r && (r.includes('connected') || r.includes('already')) }); }
+      catch (e) { return json(res, 500, { ok: false, error: e.message }); }
     }
 
-    if (p.startsWith('/hls/')) {
-      lastViewerHit = Date.now();
-      const f = path.join(HLS, path.basename(p));
-      return sendFile(res, f, 'no-store');
+    if (p === '/api/update' && req.method === 'POST') { await autoUpdate(); return json(res, 200, { ok: true }); }
+
+    if (p === '/api/status') {
+      return json(res, 200, {
+        slingtivo: { running: !!BOXES.slingtivo.ffmpeg },
+        geartv: { running: !!BOXES.geartv.ffmpeg },
+      });
     }
 
-    // App files
+    if (p.startsWith('/hls/slingtivo/')) { BOXES.slingtivo.lastHit = Date.now(); return sendFile(res, path.join(BOXES.slingtivo.hlsDir, path.basename(p)), 'no-store'); }
+    if (p.startsWith('/hls/geartv/')) { BOXES.geartv.lastHit = Date.now(); return sendFile(res, path.join(BOXES.geartv.hlsDir, path.basename(p)), 'no-store'); }
+
+    if (p === '/') { res.writeHead(302, { Location: '/SlingTiVo/' }); return res.end(); }
+
     let fp = p;
-    if (fp === '/') fp = '/index.html';
-    else if (fp.endsWith('/')) fp += 'index.html';
+    if (fp.endsWith('/')) fp += 'index.html';
     let f = path.join(PUBLIC, path.normalize(fp));
     if (!f.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
-    const cache = 'no-cache';   // always revalidate so updates show up right away (also stops Cloudflare edge caching)
-    return sendFile(res, f, cache);
+    return sendFile(res, f, 'no-cache');
   } catch (e) {
     log('Error', e.message);
     json(res, 500, { ok: false, error: e.message });
   }
 }).listen(CFG.port, async () => {
-  log(`SlingTiVo app running on http://localhost:${CFG.port}`);
+  log(`SlingTiVo + CubeTV on http://localhost:${CFG.port}`);
   await autoUpdate().catch(e => log('Auto-update failed:', e.message));
-  // Connect to Fire TV Cube via ADB
   adbConnect().catch(() => {});
 });
