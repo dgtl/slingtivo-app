@@ -17,6 +17,57 @@
   }
   const buzz = () => navigator.vibrate && navigator.vibrate(15);
 
+  // ---------- Fire TV screen resolution ----------
+  const FTV_W = 1920, FTV_H = 1080;
+
+  // Map a touch on the video element to Fire TV screen coordinates
+  function videoToFtvCoords(clientX, clientY) {
+    const rect = video.getBoundingClientRect();
+    // Account for object-fit: contain (letterboxing)
+    const videoRatio = FTV_W / FTV_H;
+    const elemRatio = rect.width / rect.height;
+    let renderW, renderH, offsetX, offsetY;
+    if (elemRatio > videoRatio) {
+      // Pillarboxed (bars on sides)
+      renderH = rect.height;
+      renderW = rect.height * videoRatio;
+      offsetX = (rect.width - renderW) / 2;
+      offsetY = 0;
+    } else {
+      // Letterboxed (bars top/bottom)
+      renderW = rect.width;
+      renderH = rect.width / videoRatio;
+      offsetX = 0;
+      offsetY = (rect.height - renderH) / 2;
+    }
+    const relX = (clientX - rect.left - offsetX) / renderW;
+    const relY = (clientY - rect.top - offsetY) / renderH;
+    if (relX < 0 || relX > 1 || relY < 0 || relY > 1) return null;
+    return { x: relX * FTV_W, y: relY * FTV_H };
+  }
+
+  async function sendTap(x, y) {
+    buzz();
+    try {
+      const r = await fetch('/api/firetv/tap', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ x, y }),
+      });
+      const j = await r.json();
+      if (!j.ok) toast('Tap error', 1000);
+    } catch { toast('No connection', 1500); }
+  }
+
+  async function sendSwipe(x1, y1, x2, y2, duration) {
+    buzz();
+    try {
+      await fetch('/api/firetv/swipe', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ x1, y1, x2, y2, duration }),
+      });
+    } catch { toast('No connection', 1500); }
+  }
+
   // ---------- Fire TV ADB key send ----------
   async function sendFtvKey(keycode) {
     buzz();
@@ -214,7 +265,7 @@
 
   $('#watchBtn').addEventListener('click', () => { video.muted = false; startStream(); });
 
-  // ---------- gestures on video ----------
+  // ---------- gestures on video: tap-to-select + swipe-to-scroll ----------
   let sx = 0, sy = 0, st = 0, tracking = false;
   stage.addEventListener('pointerdown', e => {
     if (e.target.closest('button')) return;
@@ -223,7 +274,29 @@
   stage.addEventListener('pointerup', e => {
     if (!tracking) return; tracking = false;
     const dx = e.clientX - sx, dy = e.clientY - sy, ax = Math.abs(dx), ay = Math.abs(dy);
-    if (ax < 12 && ay < 12 && Date.now() - st < 400) {
+    const elapsed = Date.now() - st;
+    const minSwipe = Math.max(30, Math.min(stage.clientWidth, stage.clientHeight) * 0.08);
+
+    if (ax > minSwipe || ay > minSwipe) {
+      // Swipe → send swipe to Fire TV
+      if (watching) {
+        const start = videoToFtvCoords(sx, sy);
+        const end = videoToFtvCoords(e.clientX, e.clientY);
+        if (start && end) {
+          sendSwipe(start.x, start.y, end.x, end.y, Math.min(elapsed, 500));
+          return;
+        }
+      }
+    } else if (ax < 12 && ay < 12 && elapsed < 400) {
+      // Tap
+      if (watching) {
+        const coords = videoToFtvCoords(e.clientX, e.clientY);
+        if (coords) {
+          sendTap(coords.x, coords.y);
+          return;
+        }
+      }
+      // Tap outside video area → toggle controls
       if (app.classList.contains('remote-open')) app.classList.remove('remote-open');
       else {
         toggleControls();

@@ -1,5 +1,5 @@
-const CACHE = 'cubetv-v2';
-const ASSETS = ['/CubeTV/', '/CubeTV/index.html', '/CubeTV/style.css?v=2', '/CubeTV/app.js?v=2'];
+const CACHE = 'cubetv-v3';
+const ASSETS = ['/CubeTV/', '/CubeTV/index.html', '/CubeTV/style.css?v=3', '/CubeTV/app.js?v=3'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
 self.addEventListener('fetch', e => {

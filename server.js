@@ -252,6 +252,19 @@ http.createServer(async (req, res) => {
       return json(res, 200, { ok: true });
     }
 
+    if (p === '/api/firetv/tap' && req.method === 'POST') {
+      const { x, y } = JSON.parse(await readBody(req) || '{}');
+      if (x === undefined || y === undefined) return json(res, 400, { ok: false });
+      try { await adbCommand(['shell', 'input', 'tap', String(Math.round(x)), String(Math.round(y))]); return json(res, 200, { ok: true }); }
+      catch (e) { return json(res, 500, { ok: false, error: e.message }); }
+    }
+
+    if (p === '/api/firetv/swipe' && req.method === 'POST') {
+      const { x1, y1, x2, y2, duration } = JSON.parse(await readBody(req) || '{}');
+      try { await adbCommand(['shell', 'input', 'swipe', String(Math.round(x1)), String(Math.round(y1)), String(Math.round(x2)), String(Math.round(y2)), String(duration || 300)]); return json(res, 200, { ok: true }); }
+      catch (e) { return json(res, 500, { ok: false, error: e.message }); }
+    }
+
     if (p === '/api/firetv/key' && req.method === 'POST') {
       const { keycode } = JSON.parse(await readBody(req) || '{}');
       if (!keycode && keycode !== 0) return json(res, 400, { ok: false });
